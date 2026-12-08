@@ -1,0 +1,32 @@
+name: Mirror every repo shared by rotal
+on:
+  schedule:
+    - cron: "30 5 * * *"   # nightly, 05:30 UTC (21:30 PST)
+  workflow_dispatch:       # run by hand any time
+env:
+  UPSTREAM: rotal
+  TOKEN: ${{ secrets.MIRROR_TOKEN }}
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Discover the repos this token can read
+        run: |
+          curl -s -H "Authorization: Bearer $TOKEN" \
+            "https://api.github.com/users/$UPSTREAM/repos?per_page=100" \
+            | jq -r '.[] | "\(.visibility)\t\(.name)"' > repos.tsv
+          cat repos.tsv
+      - name: Mirror every private (shared) repo into this account
+        run: |
+          while IFS=$'\t' read -r vis name; do
+            if [ "$vis" != "private" ]; then
+              echo "skip $UPSTREAM/$name (already public)"
+              continue
+            fi
+            echo "--- $UPSTREAM/$name -> $GITHUB_REPOSITORY_OWNER/$name"
+            rm -rf mirror
+            git clone --mirror "https://x-access-token:${TOKEN}@github.com/${UPSTREAM}/${name}.git" mirror
+            cd mirror
+            git push --mirror "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY_OWNER}/${name}.git"
+            cd ..
+          done < repos.tsv
