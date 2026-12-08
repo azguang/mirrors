@@ -10,7 +10,7 @@ jobs:
   mirror:
     runs-on: ubuntu-latest
     steps:
-      - name: Discover the repos this token can read
+      - name: Discover every repo this token can read
         run: |
           curl -s -H "Authorization: Bearer $TOKEN" \
             "https://api.github.com/users/$UPSTREAM/repos?per_page=100" \
@@ -18,15 +18,22 @@ jobs:
           cat repos.tsv
       - name: Mirror every private (shared) repo into this account
         run: |
+          owner="${GITHUB_REPOSITORY_OWNER}"
           while IFS=$'\t' read -r vis name; do
             if [ "$vis" != "private" ]; then
-              echo "skip $UPSTREAM/$name (already public)"
+              echo "skip $UPSTREAM/$name (public, nothing to back up)"
               continue
             fi
-            echo "--- $UPSTREAM/$name -> $GITHUB_REPOSITORY_OWNER/$name"
+            code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "https://api.github.com/repos/$owner/$name")
+            if [ "$code" = "404" ]; then
+              echo "creating $owner/$name"
+              curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+                -d "{\"name\":\"$name\",\"private\":true}" "https://api.github.com/user/repos"
+            fi
+            echo "--- $UPSTREAM/$name -> $owner/$name"
             rm -rf mirror
             git clone --mirror "https://x-access-token:${TOKEN}@github.com/${UPSTREAM}/${name}.git" mirror
             cd mirror
-            git push --mirror "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY_OWNER}/${name}.git"
+            git push --mirror "https://x-access-token:${TOKEN}@github.com/${owner}/${name}.git"
             cd ..
           done < repos.tsv
